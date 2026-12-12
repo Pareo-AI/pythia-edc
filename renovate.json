@@ -1,0 +1,29 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended", "helpers:pinGitHubActionDigests"],
+  "timezone": "UTC",
+  "minimumReleaseAge": "7 days",
+  "internalChecksFilter": "strict",
+  "vulnerabilityAlerts": { "enabled": true, "minimumReleaseAge": null },
+  "schedule": ["before 6am on monday"],
+  "prConcurrentLimit": 2,
+  "semanticCommits": "enabled",
+  "commitMessagePrefix": "chore(deps):",
+  "labels": ["dependencies"],
+  "separateMajorMinor": true,
+  "packageRules": [
+    {
+      "description": "Single PR: group every update together",
+      "matchPackageNames": ["*"],
+      "groupName": "all-dependencies",
+      "groupSlug": "all-dependencies"
+    },
+    {
+      "description": "Majors ride in their own PR, so a breaking major never blocks the week's patches.",
+      "matchUpdateTypes": ["major"],
+      "groupName": "major-updates",
+      "groupSlug": "major-updates",
+      "addLabels": ["major"]
+    }
+  ]
+}
