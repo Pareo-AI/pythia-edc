@@ -19,9 +19,9 @@ uv sync    # only installs this package, editable
 Before opening a pull request, make sure the standard checks pass:
 
 ```bash
-uvx ruff check .          # lint
-uvx mypy src              # type-check
-uv run --with pytest python -m pytest   # tests (no plugins)
+uvx ruff@0.17.8 check .       # lint
+uvx mypy@2.5.0 src        # type-check
+uv run --with pytest==9.2.0 python -m pytest   # tests (no plugins)
 ```
 
 The local end-to-end demo (requires Docker and an `eclipse-edc/Samples`

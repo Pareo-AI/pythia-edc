@@ -1,16 +1,8 @@
 version: 2
 updates:
-  # Python dependencies (uv-managed via pyproject.toml + uv.lock)
-  - package-ecosystem: "uv"
-    directory: "/"
-    schedule:
-      interval: "weekly"
-    open-pull-requests-limit: 5
-    groups:
-      python-dependencies:
-        patterns: ["*"]
-
-  # GitHub Actions used in workflows
+  # The project has no Python dependencies. Only the GitHub Actions in the workflows are
+  # left to watch; the tools that uvx runs are pinned by hand in the workflows and in
+  # CONTRIBUTING.md.
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:

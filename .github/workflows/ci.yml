@@ -5,6 +5,9 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -13,10 +16,19 @@ jobs:
       matrix:
         python-version: ["3.13", "3.14", "3.15"]
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Install uv
-        uses: astral-sh/setup-uv@v7
+      - name: Install uv (pinned download, checked SHA-256)
+        env:
+          UV_VERSION: "0.13.8"
+          UV_SHA256: 5acfd9177cfecf0bf87578f059728215ccc884388988f55f7a65041b57387d91
+        run: |
+          curl -fsSL -o uv.tar.gz "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-x86_64-unknown-linux-gnu.tar.gz"
+          echo "${UV_SHA256}  uv.tar.gz" | sha256sum --check --strict -
+          mkdir -p "$RUNNER_TEMP/uv"
+          tar -xzf uv.tar.gz --strip-components=1 -C "$RUNNER_TEMP/uv"
+          rm uv.tar.gz
+          echo "$RUNNER_TEMP/uv" >> "$GITHUB_PATH"
 
       - name: Set up Python ${{ matrix.python-version }}
         run: uv python install ${{ matrix.python-version }}
@@ -24,10 +36,10 @@ jobs:
       # The project has no dependencies. The three tools below are fetched on demand and
       # are not part of it: ruff and mypy run through uvx, pytest through --with.
       - name: Lint (ruff)
-        run: uvx ruff check .
+        run: uvx ruff@0.17.8 check .
 
       - name: Type-check (mypy)
-        run: uvx mypy src
+        run: uvx mypy@2.5.0 src
 
       - name: Test (pytest)
-        run: uv run --python ${{ matrix.python-version }} --with pytest python -m pytest
+        run: uv run --python ${{ matrix.python-version }} --with pytest==9.2.0 python -m pytest
