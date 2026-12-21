@@ -90,6 +90,8 @@ die()  { echo "[up] ERROR: $*" >&2; exit 1; }
 kill_port() {
     local port="$1"
     local pids
+    # lsof is optional: without it (the container image has none) nothing is cleared.
+    command -v lsof >/dev/null 2>&1 || return 0
     pids=$(lsof -ti tcp:"$port" 2>/dev/null || true)
     if [ -n "$pids" ]; then
         log "Killing existing process(es) on port $port (PID: $pids)"
@@ -104,21 +106,20 @@ wait_for_url() {
     local label="$2"
     local max_wait=60
     local elapsed=0
-    local insecure=""
+    local insecure=()
     if [ "$CURL_INSECURE" = "1" ]; then
-        insecure="-k"
+        insecure=(--insecure)
     fi
     log "Waiting for $label ($url) ..."
     # Any HTTP response (even 4xx) means the connector is alive; exit code != 0 means not reachable
     while true; do
         local http_code
-        if http_code=$(curl -s $insecure -o /dev/null -w "%{http_code}" \
+        if http_code=$(python3 "$SCRIPT_DIR/lib/http_probe.py" "$url/v3/assets/request" --any \
+            ${insecure[@]+"${insecure[@]}"} \
             -H "$EDC_API_KEY_HEADER: $EDC_API_KEY" \
             -H "Content-Type: application/json" \
-            -X POST "$url/v3/assets/request" \
             --data '{"@context":{"@vocab":"https://w3id.org/edc/v0.0.1/ns/"}}' \
-            --connect-timeout 2 \
-            2>/dev/null) && [ -n "$http_code" ] && [ "$http_code" -ge 100 ] 2>/dev/null; then
+            --timeout 2 2>/dev/null); then
             echo ""
             log "$label is ready (${elapsed}s, HTTP $http_code)"
             return 0
@@ -262,7 +263,7 @@ if [ "$START_MOCK_SERVER" = "1" ]; then
         die "Mock server failed to start. Check $MOCK_LOG"
     fi
     # Verify mock server responds
-    if ! curl -sf "http://localhost:$MOCK_PORT/" -o /dev/null 2>/dev/null; then
+    if ! python3 "$SCRIPT_DIR/lib/http_probe.py" "http://localhost:$MOCK_PORT/" >/dev/null 2>&1; then
         log "Mock server started (index endpoint may return 200 or other; continuing)"
     fi
 else
@@ -297,7 +298,11 @@ if [ "$SEED_PROVIDER" = "1" ]; then
         # Remote / single-provider: seed everything to the one PROVIDER_MGMT.
         export PYTHIA_PROVIDER_MGMT_URL="$PROVIDER_MGMT"
     fi
-    uv run python "$SCRIPT_DIR/lib/seed.py"
+    if command -v uv >/dev/null 2>&1; then
+        uv run python "$SCRIPT_DIR/lib/seed.py"
+    else
+        PYTHONPATH="$PROJECT_ROOT/src" python3 "$SCRIPT_DIR/lib/seed.py"
+    fi
 else
     log "SEED_PROVIDER=0 — skipping provider seeding (assumed already seeded)"
 fi

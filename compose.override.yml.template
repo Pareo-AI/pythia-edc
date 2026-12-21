@@ -25,10 +25,14 @@ services:
     image: pythia-demo:latest
     container_name: pythia-provider
     environment:
-      - EDC_SAMPLES_DIR=/app/edc-samples
-    command: ["/bin/bash", "/app/scripts/start_provider.sh"]
+      # Containers reach each other by service name. The data plane endpoint is the
+      # public address clients fetch from, so it goes through Traefik.
+      - EDC_PARTICIPANT_ID=rheinmobil
+      - EDC_DSP_CALLBACK_ADDRESS=http://provider:19194/protocol
+      - EDC_DATAPLANE_PROXY_PUBLIC_ENDPOINT=https://${DOMAIN}/provider/data
+    command: ["/bin/sh", "/app/scripts/start_provider.sh"]
     healthcheck:
-      test: ["CMD", "curl", "-f", "-H", "X-Api-Key: password", "-H", "Content-Type: application/json", "-X", "POST", "http://localhost:19193/management/v3/assets/request", "-d", "{\"@context\":{\"@vocab\":\"https://w3id.org/edc/v0.0.1/ns/\"}}"]
+      test: ["CMD", "python3", "/app/scripts/demo/lib/http_probe.py", "http://localhost:19193/management/v3/assets/request", "-H", "X-Api-Key: password", "-H", "Content-Type: application/json", "--data", "{\"@context\":{\"@vocab\":\"https://w3id.org/edc/v0.0.1/ns/\"},\"@type\":\"QuerySpec\"}"]
       interval: 30s
       timeout: 10s
       retries: 5
@@ -77,10 +81,10 @@ services:
     image: pythia-demo:latest
     container_name: pythia-consumer
     environment:
-      - EDC_SAMPLES_DIR=/app/edc-samples
-    command: ["/bin/bash", "/app/scripts/start_consumer.sh"]
+      - EDC_DSP_CALLBACK_ADDRESS=http://consumer:29194/protocol
+    command: ["/bin/sh", "/app/scripts/start_consumer.sh"]
     healthcheck:
-      test: ["CMD", "curl", "-f", "-H", "X-Api-Key: password", "-H", "Content-Type: application/json", "-X", "POST", "http://localhost:29193/management/v3/assets/request", "-d", "{\"@context\":{\"@vocab\":\"https://w3id.org/edc/v0.0.1/ns/\"}}"]
+      test: ["CMD", "python3", "/app/scripts/demo/lib/http_probe.py", "http://localhost:29193/management/v3/assets/request", "-H", "X-Api-Key: password", "-H", "Content-Type: application/json", "--data", "{\"@context\":{\"@vocab\":\"https://w3id.org/edc/v0.0.1/ns/\"},\"@type\":\"QuerySpec\"}"]
       interval: 30s
       timeout: 10s
       retries: 5
@@ -98,9 +102,9 @@ services:
     container_name: pythia-mock-server
     environment:
       - MOCK_PORT=9876
-    command: ["/bin/bash", "/app/scripts/start_mock.sh"]
+    command: ["/bin/sh", "/app/scripts/start_mock.sh"]
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:9876/"]
+      test: ["CMD", "python3", "/app/scripts/demo/lib/http_probe.py", "http://localhost:9876/"]
       interval: 15s
       timeout: 5s
       retries: 3
@@ -118,9 +122,9 @@ services:
     image: pythia-demo:latest
     container_name: pythia-seed
     environment:
-      - EDC_SAMPLES_DIR=/app/edc-samples
-      - PROVIDER_MANAGEMENT=http://provider:19193/management
-    command: ["uv", "run", "python", "scripts/seed_demo.py"]
+      - PYTHIA_PROVIDER_MGMT_URL=http://provider:19193/management
+      - PYTHIA_MOCK_BASE_URL=http://mock-server:9876
+    command: ["python3", "scripts/demo/lib/seed.py"]
     networks:
       - pythia-net
     depends_on:

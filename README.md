@@ -208,8 +208,15 @@ FederatedCatalog or a self-description convention).
 - `openssl` on `PATH` (OpenSSL 1.1.1+) for Verifiable Credential signature checks. If it is missing, credential verification refuses; it never reports a credential as valid.
 - A local [LM Studio](https://lmstudio.ai) server for the **default** `ds.ask()` answer (the synthesized table) and the optional `LLMExplainer`. LM Studio exposes an OpenAI-compatible API at `http://localhost:1234/v1` (Developer → *Start Server*); load a model and Pythia will use it. Override the endpoint/model with `PYTHIA_LLM_BASE_URL` / `PYTHIA_LLM_MODEL`. Without it, `ds.ask()` still ranks, negotiates, and fetches — pass `raw=True` for the asset bytes, or the default `Answer` carries a `note` explaining the synthesizer was unreachable.
 
-The local end-to-end demo additionally needs Docker and a checkout of the
-[Eclipse EDC Samples](https://github.com/eclipse-edc/Samples) (point `EDC_SAMPLES_DIR` at it).
+The local end-to-end demo (`./demo up`) additionally needs Java 17 and a checkout of the
+[Eclipse EDC Samples](https://github.com/eclipse-edc/Samples) at commit `71a16a79ed3a` (the last
+one that still has `transfer/`), with the two connector JARs built (point `EDC_SAMPLES_DIR` at it).
+
+The container route needs no checkout and no Java: `docker compose build pythia-base` builds one
+small image (Alpine, a jlink Java runtime, the two connector JARs, Python's standard library and
+this source), and `docker-compose.yml.template` (copied to `docker-compose.yml`) starts provider,
+consumer, mock server and seed from it. Run the live tests against it from the host with
+`PYTHIA_PROVIDER_DSP=http://provider:19194/protocol/2025-1` and a matching `PYTHIA_PROVIDERS`.
 
 ## Contributing
 

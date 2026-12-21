@@ -1,12 +1,13 @@
-version: '3.8'
-
 services:
   traefik:
-    image: traefik:v2.10
+    # v3 is the supported line (v2 is end of life). Digest pins the multi-arch index.
+    image: traefik:v3.8.3@sha256:1b619d8d1a5b81c0669c88bb131d09e8fbf578f5105e6d4bc516121ef7db0a09
     container_name: traefik
     command:
       # API and dashboard
       - --api.dashboard=true
+      # WARNING: serves the dashboard and API on port 8080 without authentication, and the
+      # ports list below publishes 8080 to every interface. Remove both on a public host.
       - --api.insecure=true
       # Docker provider
       - --providers.docker=true
@@ -40,7 +41,7 @@ services:
       - traefik.http.routers.traefik.tls=true
       - traefik.http.routers.traefik.tls.certresolver=le
       # HTTP to HTTPS redirect
-      - traefik.http.routers.http-catchall.rule=hostregexp(`{host:.+}`)
+      - traefik.http.routers.http-catchall.rule=HostRegexp(`.+`)
       - traefik.http.routers.http-catchall.entrypoints=web
       - traefik.http.routers.http-catchall.middlewares=redirect-to-https
       - traefik.http.middlewares.redirect-to-https.redirectscheme.scheme=https

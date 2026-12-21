@@ -1,6 +1,6 @@
-#!/usr/bin/env bash
+#!/bin/sh
 # start_provider.sh — Start the EDC provider connector (foreground)
-set -euo pipefail
+set -eu
 
 # ── Configuration ─────────────────────────────────────────────────────────────
 EDC_SAMPLES_DIR="${EDC_SAMPLES_DIR:-/app/edc-samples}"

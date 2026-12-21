@@ -43,7 +43,7 @@ log "Stage 1 passed."
 
 # ── Stage 2: bring up the local demo stack ────────────────────────────────────
 log "Stage 2/3 — starting demo stack ..."
-if curl -sf "$LMSTUDIO_URL/models" -o /dev/null 2>/dev/null; then
+if python3 "$SCRIPT_DIR/lib/http_probe.py" "$LMSTUDIO_URL/models" >/dev/null 2>&1; then
     log "LM Studio reachable — synthesis beat will run."
 else
     log "LM Studio NOT reachable at $LMSTUDIO_URL — synthesis beat will SKIP (not fail)."

@@ -1,9 +1,9 @@
-#!/usr/bin/env bash
+#!/bin/sh
 # start_mock.sh — Start the mock data server (foreground)
-set -euo pipefail
+set -eu
 
 # ── Configuration ─────────────────────────────────────────────────────────────
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 MOCK_PORT="${MOCK_PORT:-9876}"
 
 # ── Helpers ───────────────────────────────────────────────────────────────────

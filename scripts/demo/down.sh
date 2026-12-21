@@ -52,8 +52,9 @@ done
 rm -f "$PIDS_FILE"
 log "Removed $PIDS_FILE"
 
-# Also kill any stragglers on known ports
+# Also kill any stragglers on known ports (needs lsof; the container image has none)
 for port in $CONNECTOR_PORTS "$MOCK_PORT"; do
+    command -v lsof >/dev/null 2>&1 || break
     pids=$(lsof -ti tcp:"$port" 2>/dev/null || true)
     if [ -n "$pids" ]; then
         log "Killing straggler on port $port (PID: $pids)"
