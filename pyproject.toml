@@ -1,6 +1,6 @@
 [project]
 name = "pythia-edc"
-version = "0.3.0"
+version = "0.4.0"
 description = "Ask your Gaia-X data space in plain language. MCP-native Python SDK for Eclipse EDC."
 authors = [{ name = "Jonathan Kaleve", email = "jonathan@pareo.ai" }]
 readme = "README.md"

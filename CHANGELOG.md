@@ -7,6 +7,8 @@ versions may include breaking changes).
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-21
+
 ### Changed (breaking)
 - **No dependencies.** `pip install pythia-edc` now installs nothing else, and the
   extras `ask`, `mcp`, `trust`, `explain`, `synth`, `cli`, `all` and `dev` are gone

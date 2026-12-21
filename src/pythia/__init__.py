@@ -54,7 +54,7 @@ from .negotiate import NegotiationController
 from .synthesize import Answer, FetchedAsset, LLMSynthesizer, Synthesizer
 from .transfer import TransferController
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"
 __all__ = [
     "DataSpace",
     "PythiaError",
