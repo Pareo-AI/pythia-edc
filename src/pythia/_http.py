@@ -1,27 +1,27 @@
-"""Internal httpx session with EDC auth and error handling."""
+"""Internal HTTP session with EDC auth and error handling (standard library only)."""
 
 from __future__ import annotations
 
 import json
 
-import httpx
-
+from ._net import Response, ResponseTooLarge, afetch
 from .config import DEFAULT_MAX_RESPONSE_BYTES, TLSConfig
 from .errors import ConnectorError
 
 
 class EDCClient:
     """
-    Thin async httpx wrapper for EDC Management API.
+    Thin async client for the EDC Management API, on ``urllib`` in a worker thread.
 
     Handles:
     - Auth header injection
     - Content-Type / Accept headers
-    - HTTP error -> ConnectorError mapping
+    - HTTP error -> ConnectorError mapping (transport failures too)
     - A hard cap on the response body size (memory-DoS guard): responses are
-      streamed and aborted past ``max_response_bytes``. Catalog payloads are
+      read in chunks and aborted past ``max_response_bytes``. Catalog payloads are
       proxied provider data and thus attacker-influenced, so the management
       plane is capped too, not just the data-plane fetch.
+    - No redirects are followed.
     """
 
     def __init__(
@@ -36,61 +36,57 @@ class EDCClient:
         # Normalise: strip trailing slash
         self.base_url = management_url.rstrip("/")
         self.max_response_bytes = max_response_bytes
-        tls = tls or TLSConfig()
+        self.timeout = timeout
+        self._tls = tls or TLSConfig()
+        self._context = self._tls.ssl_context()
         self._headers = {
             api_key_header: api_key,
             "Content-Type": "application/json",
         }
-        self._client = httpx.AsyncClient(
-            headers=self._headers,
-            timeout=timeout,
-            **tls.httpx_kwargs(),
-        )
 
     async def post(self, path: str, body: dict) -> dict:
-        return await self._request("POST", path, json=body)
+        return await self._request("POST", path, json_body=body)
 
     async def get(self, path: str) -> dict:
         return await self._request("GET", path)
 
-    async def _request(self, method: str, path: str, *, json: dict | None = None) -> dict:
+    async def _request(self, method: str, path: str, *, json_body: dict | None = None) -> dict:
         url = f"{self.base_url}{path}"
-        async with self._client.stream(method, url, json=json) as resp:
-            raw = await self._read_capped(resp, url)
-            return self._parse(resp, raw, url)
-
-    async def _read_capped(self, resp: httpx.Response, url: str) -> bytes:
-        """Stream the body, aborting if it exceeds ``max_response_bytes``."""
-        declared = resp.headers.get("Content-Length")
-        if declared is not None:
-            try:
-                if int(declared) > self.max_response_bytes:
-                    raise ConnectorError(
-                        f"EDC response from {url} declares {declared} bytes, over the "
-                        f"{self.max_response_bytes}-byte cap",
-                        status_code=resp.status_code,
-                    )
-            except ValueError:
-                pass  # unparseable header — fall through to the streamed check
-
-        chunks: list[bytes] = []
-        total = 0
-        async for chunk in resp.aiter_bytes():
-            total += len(chunk)
-            if total > self.max_response_bytes:
+        data = (
+            None
+            if json_body is None
+            else json.dumps(json_body, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+        )
+        try:
+            resp = await afetch(
+                method,
+                url,
+                headers=self._headers,
+                body=data,
+                timeout=self.timeout,
+                context=self._context,
+                cap=self.max_response_bytes,
+            )
+        except ResponseTooLarge as big:
+            if big.declared is not None:
                 raise ConnectorError(
-                    f"EDC response from {url} exceeded the {self.max_response_bytes}-byte cap",
-                    status_code=resp.status_code,
-                )
-            chunks.append(chunk)
-        return b"".join(chunks)
+                    f"EDC response from {url} declares {big.declared} bytes, over the "
+                    f"{self.max_response_bytes}-byte cap",
+                    status_code=big.status,
+                ) from None
+            raise ConnectorError(
+                f"EDC response from {url} exceeded the {self.max_response_bytes}-byte cap",
+                status_code=big.status,
+            ) from None
+        return self._parse(resp, url)
 
-    def _parse(self, resp: httpx.Response, raw: bytes, url: str) -> dict:
-        if resp.status_code >= 400:
+    def _parse(self, resp: Response, url: str) -> dict:
+        raw = resp.body
+        if resp.status >= 400:
             body = raw[:500].decode("utf-8", errors="replace")
             raise ConnectorError(
-                f"EDC returned HTTP {resp.status_code} for {url}",
-                status_code=resp.status_code,
+                f"EDC returned HTTP {resp.status} for {url}",
+                status_code=resp.status,
                 body=body,
             )
         try:
@@ -102,7 +98,7 @@ class EDCClient:
             ) from exc
 
     async def aclose(self) -> None:
-        await self._client.aclose()
+        """Nothing to release: each request opens and closes its own connection."""
 
     async def __aenter__(self) -> EDCClient:
         return self

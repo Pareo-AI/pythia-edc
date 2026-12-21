@@ -5,64 +5,38 @@ data. Complements test_transfer.py, which covers the data-plane fetch."""
 from __future__ import annotations
 
 import pytest
+from support import FakeServer, Script
 
 from pythia._http import EDCClient
 from pythia.errors import ConnectorError
 
 
-class _FakeStream:
-    def __init__(self, chunks: list[bytes], headers: dict, status: int = 200) -> None:
-        self._chunks = chunks
-        self.headers = headers
-        self.status_code = status
-
-    async def aiter_bytes(self):
-        for chunk in self._chunks:
-            yield chunk
-
-    async def __aenter__(self) -> _FakeStream:
-        return self
-
-    async def __aexit__(self, *args: object) -> bool:
-        return False
+def _serve(chunks: list[bytes], headers: dict, status: int = 200) -> FakeServer:
+    return FakeServer(Script(status, headers, chunks))
 
 
-class _FakeInner:
-    """Replaces EDCClient._client — only needs stream() and aclose()."""
-
-    def __init__(self, chunks: list[bytes], headers: dict, status: int = 200) -> None:
-        self._chunks = chunks
-        self._headers = headers
-        self._status = status
-
-    def stream(self, method: str, url: str, json: dict | None = None) -> _FakeStream:
-        return _FakeStream(self._chunks, self._headers, self._status)
-
-    async def aclose(self) -> None:
-        pass
-
-
-def _client_with(chunks: list[bytes], headers: dict, status: int = 200) -> EDCClient:
-    client = EDCClient(management_url="http://consumer/management", max_response_bytes=8)
-    client._client = _FakeInner(chunks, headers, status)  # type: ignore[assignment]
-    return client
+async def _client(server: FakeServer) -> EDCClient:
+    return EDCClient(management_url=server.url + "/management", max_response_bytes=8)
 
 
 @pytest.mark.asyncio
 async def test_ok_response_under_cap_parses():
-    client = _client_with([b'{"a"', b":1}"], {"Content-Length": "7"})  # 7 bytes < 8-byte cap
-    assert await client.get("/anything") == {"a": 1}
+    with _serve([b'{"a"', b":1}"], {"Content-Length": "7"}) as server:  # 7 bytes < 8-byte cap
+        client = await _client(server)
+        assert await client.get("/anything") == {"a": 1}
 
 
 @pytest.mark.asyncio
 async def test_streamed_overflow_raises_connector_error():
-    client = _client_with([b"aaaa", b"bbbb", b"cccc"], {})  # 12 > 8
-    with pytest.raises(ConnectorError, match="exceeded the 8-byte cap"):
-        await client.get("/anything")
+    with _serve([b"aaaa", b"bbbb", b"cccc"], {}) as server:  # 12 > 8, no Content-Length
+        client = await _client(server)
+        with pytest.raises(ConnectorError, match="exceeded the 8-byte cap"):
+            await client.get("/anything")
 
 
 @pytest.mark.asyncio
 async def test_declared_length_over_cap_fails_fast():
-    client = _client_with([b"x"], {"Content-Length": "1000000"})
-    with pytest.raises(ConnectorError, match="over the 8-byte cap"):
-        await client.post("/catalog/request", {"q": 1})
+    with _serve([b"x"], {"Content-Length": "1000000"}) as server:
+        client = await _client(server)
+        with pytest.raises(ConnectorError, match="over the 8-byte cap"):
+            await client.post("/catalog/request", {"q": 1})

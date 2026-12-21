@@ -12,11 +12,10 @@ from __future__ import annotations
 
 import asyncio
 
-import httpx
-
 from ._http import EDCClient
+from ._net import ResponseTooLarge, afetch
 from .config import DEFAULT_MAX_RESPONSE_BYTES, TLSConfig
-from .errors import EDRError, TransferError, TransferTimeout
+from .errors import ConnectorError, EDRError, TransferError, TransferTimeout
 from .models import EDC_CONTEXT, PROTOCOL, EDRToken, TransferState
 
 
@@ -155,34 +154,33 @@ class TransferController:
 
         Raises:
             EDRError: the provider response exceeds the size cap
+            ConnectorError: the provider is unreachable or answers with an HTTP error
         """
         cap = max_bytes if max_bytes is not None else self._max_bytes
         url = edr.endpoint.rstrip("/")
         if path:
             url = f"{url}/{path.lstrip('/')}"
 
-        async with httpx.AsyncClient(timeout=30.0, **self._tls.httpx_kwargs()) as client:
-            async with client.stream("GET", url, headers=edr.headers) as resp:
-                resp.raise_for_status()
-
-                declared = resp.headers.get("Content-Length")
-                if declared is not None:
-                    try:
-                        if int(declared) > cap:
-                            raise EDRError(
-                                f"provider data from {url} declares {declared} bytes, "
-                                f"over the {cap}-byte cap"
-                            )
-                    except ValueError:
-                        pass  # unparseable header — fall through to the streamed check
-
-                chunks: list[bytes] = []
-                total = 0
-                async for chunk in resp.aiter_bytes():
-                    total += len(chunk)
-                    if total > cap:
-                        raise EDRError(
-                            f"provider data from {url} exceeded the {cap}-byte cap"
-                        )
-                    chunks.append(chunk)
-                return b"".join(chunks)
+        try:
+            resp = await afetch(
+                "GET",
+                url,
+                headers=edr.headers,
+                timeout=30.0,
+                context=self._tls.ssl_context(),
+                cap=cap,
+                skip_error_body=True,
+            )
+        except ResponseTooLarge as big:
+            if big.declared is not None:
+                raise EDRError(
+                    f"provider data from {url} declares {big.declared} bytes, "
+                    f"over the {cap}-byte cap"
+                ) from None
+            raise EDRError(f"provider data from {url} exceeded the {cap}-byte cap") from None
+        if resp.status >= 400:
+            raise ConnectorError(
+                f"provider data from {url} returned HTTP {resp.status}",
+                status_code=resp.status,
+            )
+        return resp.body

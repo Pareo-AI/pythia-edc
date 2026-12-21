@@ -5,12 +5,13 @@ welcome — bug reports, fixes, docs, and features.
 
 ## Development setup
 
-Pythia uses [uv](https://docs.astral.sh/uv/) for dependency management.
+Pythia has no dependencies, not even for development. [uv](https://docs.astral.sh/uv/) runs
+the Python and fetches the checking tools on the fly; none of them is a project dependency.
 
 ```bash
 git clone https://github.com/Pareo-AI/pythia-edc.git
 cd pythia-edc
-uv sync --extra dev --extra all
+uv sync    # only installs this package, editable
 ```
 
 ## Checks
@@ -18,10 +19,9 @@ uv sync --extra dev --extra all
 Before opening a pull request, make sure the standard checks pass:
 
 ```bash
-uv run ruff check .       # lint
-uv run ruff format --check .
-uv run mypy src           # type-check
-uv run pytest             # tests
+uvx ruff check .          # lint
+uvx mypy src              # type-check
+uv run --with pytest python -m pytest   # tests (no plugins)
 ```
 
 The local end-to-end demo (requires Docker and an `eclipse-edc/Samples`

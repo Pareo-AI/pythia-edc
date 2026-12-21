@@ -37,7 +37,7 @@ ENV EDC_SAMPLES_DIR=/app/edc-samples
 COPY pyproject.toml uv.lock* README.md ./
 
 # Install Python dependencies (will be cached unless pyproject.toml or uv.lock changes)
-RUN uv sync --all-extras
+RUN uv sync
 
 # Copy the rest of the project files
 COPY . /app

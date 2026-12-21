@@ -37,15 +37,19 @@ Claude, GPT, or any MCP-compatible agent.
 
 | Layer | Component |
 |---|---|
-| 1 — Core client | Async `httpx` EDC client, full DSP state machine, typed errors, no RabbitMQ |
-| 2 — NL interface | `ds.ask()` — parallel catalog fan-out + offline `granite-embedding-97m-multilingual-r2` ranking + auto-negotiate; returns a readable `Answer` by default (synthesized table on success, or an explained refusal in `Answer.note`), `raw=True` for bytes |
-| 3 — MCP server | `pythia-mcp` — wraps `ds.ask()` as MCP tools for Claude / GPT / any agent |
+| 1 @@ Core client | Async EDC client on the Python standard library, full DSP state machine, typed errors, no RabbitMQ |
+| 2 — NL interface | `ds.ask()` — parallel catalog fan-out + embedding ranking through your local OpenAI-compatible server (default model `granite-embedding-97m-multilingual-r2`) + auto-negotiate; returns a readable `Answer` by default (synthesized table on success, or an explained refusal in `Answer.note`), `raw=True` for bytes |
+| 3 @@ MCP server | `pythia-mcp`, a small JSON-RPC server over stdio (no SDK), wraps `ds.ask()` as MCP tools for Claude / GPT / any agent |
 
 ## Install
 
 ```bash
-pip install 'pythia-edc[all]'
+pip install pythia-edc
 ```
+
+Pythia has **no Python dependencies**: it uses only the standard library, plus the `openssl`
+command line (OpenSSL 1.1.1 or newer) to check Ed25519 signatures on Verifiable Credentials.
+There are no extras.
 
 ## Running the demo
 
@@ -116,7 +120,7 @@ data space from anywhere:
 
 ```bash
 # Install globally in an isolated environment (uv) — or use pipx
-uv tool install 'pythia-edc[all]'
+uv tool install pythia-edc
 
 # Point it at your consumer connector + providers, then ask
 export PYTHIA_MANAGEMENT_URL="http://localhost:29193/management"
@@ -200,7 +204,8 @@ FederatedCatalog or a self-description convention).
 ## Prerequisites
 
 - Python 3.13+, running EDC consumer + provider connectors
-- `sentence-transformers` for `ds.ask()` ranking (offline, `ibm-granite/granite-embedding-97m-multilingual-r2`, ~130MB, multilingual)
+- An OpenAI-compatible embeddings endpoint for `ds.ask()` ranking: the same [LM Studio](https://lmstudio.ai) server as below, with an embedding model loaded (default model id `ibm-granite/granite-embedding-97m-multilingual-r2`, multilingual). Set `PYTHIA_EMBED_BASE_URL` (falls back to `PYTHIA_LLM_BASE_URL`) and, if your model id differs, `PYTHIA_EMBED_MODEL`. Without an endpoint `ds.ask()` stops with a clear `EmbeddingError`.
+- `openssl` on `PATH` (OpenSSL 1.1.1+) for Verifiable Credential signature checks. If it is missing, credential verification refuses; it never reports a credential as valid.
 - A local [LM Studio](https://lmstudio.ai) server for the **default** `ds.ask()` answer (the synthesized table) and the optional `LLMExplainer`. LM Studio exposes an OpenAI-compatible API at `http://localhost:1234/v1` (Developer → *Start Server*); load a model and Pythia will use it. Override the endpoint/model with `PYTHIA_LLM_BASE_URL` / `PYTHIA_LLM_MODEL`. Without it, `ds.ask()` still ranks, negotiates, and fetches — pass `raw=True` for the asset bytes, or the default `Answer` carries a `note` explaining the synthesizer was unreachable.
 
 The local end-to-end demo additionally needs Docker and a checkout of the

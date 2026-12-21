@@ -24,7 +24,7 @@ Pythia — Ask Your Gaia-X Data Space.
                           provider_dsp="http://localhost:19194/protocol/2025-1",
                           provider_id="provider")
 
-    # High-level: natural language (requires pythia-edc[ask])
+    # High-level: natural language (needs an embeddings endpoint, see pythia.llm.embed)
     data = await ds.ask("CO2 emissions from German automotive suppliers 2023")
 """
 
@@ -257,7 +257,7 @@ class DataSpace:
         Fans out catalog queries to all registered providers, ranks assets
         by semantic similarity to query, negotiates and retrieves best match.
 
-        Requires: pip install pythia-edc[ask]
+        Requires: an OpenAI-compatible embeddings endpoint (PYTHIA_EMBED_BASE_URL)
 
         Args:
             query:        Natural language query (e.g. "CO2 data for German suppliers")
@@ -267,7 +267,6 @@ class DataSpace:
             min_score:    Minimum cosine similarity score to attempt negotiation
             timeout:      Negotiation + transfer timeout per provider
             verify_trust: Validate each offer against a SHACL shape before negotiating.
-                          Requires: pip install 'pythia-edc[trust]'
             explainer:    Optional Explainer to render a trust rejection into prose.
                           Defaults to a raw report. See pythia.explain.
             credential_source: Optional CredentialSource. When set and verify_trust=True,
@@ -286,13 +285,7 @@ class DataSpace:
             empty table with an explanatory note on a refusal/miss). With raw=True,
             the best-matching asset's bytes, or None if no match found.
         """
-        try:
-            from .ask import AskController
-        except ImportError as exc:
-            raise ImportError(
-                "ds.ask() requires sentence-transformers: "
-                "pip install 'pythia-edc[ask]'"
-            ) from exc
+        from .ask import AskController
 
         providers_to_query = providers or self._providers
         if not providers_to_query:

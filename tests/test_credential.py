@@ -12,11 +12,10 @@ import base64
 import json
 from datetime import UTC, datetime
 
-import jcs
+import ed25519_openssl as ed25519
 import pytest
-from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric import ed25519
 
+from pythia._jcs import canonicalize
 from pythia.credential import verify_credential
 from pythia.errors import CredentialError, PythiaError
 
@@ -39,21 +38,19 @@ def _b64url(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
 
 
-def _did_key(public_key: ed25519.Ed25519PublicKey) -> str:
-    raw = public_key.public_bytes(
-        serialization.Encoding.Raw, serialization.PublicFormat.Raw
-    )
+def _did_key(public_key: ed25519.PublicKey) -> str:
+    raw = public_key.raw
     return "did:key:z" + _b58btc_encode(b"\xed\x01" + raw)
 
 
-def _sign_vc(vc: dict, key: ed25519.Ed25519PrivateKey | None = None) -> dict:
+def _sign_vc(vc: dict, key: ed25519.PrivateKey | None = None) -> dict:
     """Attach a detached-JWS JsonWebSignature2020 proof, matching the verifier."""
-    key = key or ed25519.Ed25519PrivateKey.generate()
+    key = key or ed25519.PrivateKey.generate()
     did = _did_key(key.public_key())
     payload = {k: v for k, v in vc.items() if k != "proof"}
     payload["issuer"] = did  # set issuer BEFORE signing so the proof covers it
     header_b64 = _b64url(json.dumps({"alg": "EdDSA", "b64": False, "crit": ["b64"]}).encode())
-    signing_input = header_b64.encode("ascii") + b"." + jcs.canonicalize(payload)
+    signing_input = header_b64.encode("ascii") + b"." + canonicalize(payload)
     signature = key.sign(signing_input)
     signed = dict(payload)
     signed["proof"] = {
@@ -327,7 +324,7 @@ def test_wrong_key_raises():
     signature mismatch itself (distinct from the KeyIssuerMismatch test).
     """
     vc = _good_vc()
-    other = _did_key(ed25519.Ed25519PrivateKey.generate().public_key())
+    other = _did_key(ed25519.PrivateKey.generate().public_key())
     vc["proof"]["verificationMethod"] = other + "#key-1"
     vc["issuer"] = other  # keep issuer == method DID so binding holds
     with pytest.raises(CredentialError) as exc:
@@ -358,12 +355,12 @@ def test_non_ed25519_did_key_raises():
 
 def test_wrong_alg_raises():
     """A JWS header declaring an algorithm other than EdDSA is rejected."""
-    key = ed25519.Ed25519PrivateKey.generate()
+    key = ed25519.PrivateKey.generate()
     vc = _good_vc()
     did = vc["proof"]["verificationMethod"]
     payload = {k: v for k, v in vc.items() if k != "proof"}
     header_b64 = _b64url(json.dumps({"alg": "RS256"}).encode())
-    sig = key.sign(header_b64.encode("ascii") + b"." + jcs.canonicalize(payload))
+    sig = key.sign(header_b64.encode("ascii") + b"." + canonicalize(payload))
     vc["proof"]["jws"] = f"{header_b64}..{_b64url(sig)}"
     vc["proof"]["verificationMethod"] = did
     with pytest.raises(CredentialError) as exc:
@@ -390,14 +387,14 @@ def test_malformed_signature_base64_raises_credential_error():
 
 def test_unknown_crit_extension_rejected():
     """RFC 7515 §4.1.11: an unrecognized 'crit' member must cause rejection."""
-    key = ed25519.Ed25519PrivateKey.generate()
+    key = ed25519.PrivateKey.generate()
     did = _did_key(key.public_key())
     base = {k: v for k, v in _good_vc().items() if k != "proof"}
     base["issuer"] = did
     header_b64 = _b64url(
         json.dumps({"alg": "EdDSA", "b64": False, "crit": ["b64", "unknownExt"]}).encode()
     )
-    sig = key.sign(header_b64.encode("ascii") + b"." + jcs.canonicalize(base))
+    sig = key.sign(header_b64.encode("ascii") + b"." + canonicalize(base))
     vc = dict(base)
     vc["proof"] = {
         "type": "JsonWebSignature2020",
@@ -419,12 +416,12 @@ def _sign_with_mismatched_method(vc: dict) -> dict:
     this — proving the binding check (issuer DID != method DID) fires first.
     """
     issuer_did = "did:web:registry.gaia-x.eu"
-    attacker = ed25519.Ed25519PrivateKey.generate()
+    attacker = ed25519.PrivateKey.generate()
     attacker_did = _did_key(attacker.public_key())
     payload = {k: v for k, v in vc.items() if k != "proof"}
     payload["issuer"] = issuer_did  # trusted-looking issuer
     header_b64 = _b64url(json.dumps({"alg": "EdDSA", "b64": False, "crit": ["b64"]}).encode())
-    signing_input = header_b64.encode("ascii") + b"." + jcs.canonicalize(payload)
+    signing_input = header_b64.encode("ascii") + b"." + canonicalize(payload)
     signature = attacker.sign(signing_input)  # valid signature for attacker's key
     signed = dict(payload)
     signed["proof"] = {
@@ -468,12 +465,12 @@ def test_trust_list_none_skips_gate():
 
 def test_trust_list_accepts_object_issuer():
     """Issuer in object form {"id": did} is matched against the trust-list."""
-    key = ed25519.Ed25519PrivateKey.generate()
+    key = ed25519.PrivateKey.generate()
     did = _did_key(key.public_key())
     base = {k: v for k, v in _good_vc().items() if k != "proof"}
     base["issuer"] = {"id": did}  # object-form issuer, id == signing key DID
     header_b64 = _b64url(json.dumps({"alg": "EdDSA", "b64": False, "crit": ["b64"]}).encode())
-    sig = key.sign(header_b64.encode("ascii") + b"." + jcs.canonicalize(base))
+    sig = key.sign(header_b64.encode("ascii") + b"." + canonicalize(base))
     vc = dict(base)
     vc["proof"] = {
         "type": "JsonWebSignature2020",

@@ -18,46 +18,9 @@ classifiers = [
     "Framework :: AsyncIO",
 ]
 
-dependencies = [
-    "httpx>=0.28",
-    "pydantic>=2.13",
-    "anyio>=4.13",
-]
-
-[project.optional-dependencies]
-ask = [
-    "sentence-transformers>=5.0",
-]
-mcp = [
-    "mcp>=2.0",
-]
-trust = [
-    "pyshacl>=0.31.0",
-    "rdflib>=7.6.0",
-    "cryptography>=48",
-    "jcs>=0.2.1",
-]
-explain = [
-    "pythia-edc[trust]",
-]
-synth = [
-    "pythia-edc[ask]",
-]
-cli = [
-    "rich>=15",
-]
-all = [
-    "pythia-edc[ask,mcp,trust,explain,synth,cli]",
-]
-dev = [
-    "pytest>=9.0",
-    "pytest-asyncio>=1.4",
-    "pytest-httpx>=0.36",
-    "pytest-cov>=6.0",
-    "trustme>=1.2",
-    "ruff>=0.15",
-    "mypy>=2.1",
-]
+# No runtime dependencies: the package uses the Python standard library and the
+# `openssl` command line (Ed25519 checks) only.
+dependencies = []
 
 [project.scripts]
 pythia = "pythia.cli:main"
@@ -88,18 +51,8 @@ include = [
 ]
 
 [tool.pytest.ini_options]
-asyncio_mode = "auto"
 testpaths = ["tests"]
-filterwarnings = ["ignore::DeprecationWarning:rdflib.*"]
-
-[tool.coverage.run]
-source = ["pythia"]
-branch = true
-
-[tool.coverage.report]
-# Live-model / live-EDC paths are exercised by opt-in tests (LM Studio, EDC_LIVE)
-# that skip in CI, so they read as uncovered; don't fail the build on them.
-show_missing = true
+pythonpath = ["src"]
 
 [tool.ruff]
 line-length = 100

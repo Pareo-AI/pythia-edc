@@ -2,18 +2,13 @@
 
 from __future__ import annotations
 
+import base64
 import json
 from datetime import UTC, datetime
-from importlib import resources
-from typing import TYPE_CHECKING
 
+from . import _ed25519, _jcs, _shacl
 from .errors import CredentialError, TrustFailure
 
-if TYPE_CHECKING:
-    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
-    from rdflib import Graph, Node
-
-_SHACL_NS = "http://www.w3.org/ns/shacl#"
 _CRED_NS = "https://www.w3.org/2018/credentials#"
 
 _VC_BASE_CONTEXTS = frozenset(
@@ -29,17 +24,6 @@ _CRED_CONTEXT = {
     "issuer": {"@id": "cred:issuer", "@type": "@id"},
     "credentialSubject": {"@id": "cred:credentialSubject", "@type": "@id"},
 }
-
-_DEFAULT_SHAPE: str | None = None
-
-
-def _default_shape_path() -> str:
-    global _DEFAULT_SHAPE
-    if _DEFAULT_SHAPE is None:
-        pkg = resources.files("pythia") / "shapes" / "vc.ttl"
-        _DEFAULT_SHAPE = str(pkg)
-    return _DEFAULT_SHAPE
-
 
 def verify_credential(
     credential: dict,
@@ -59,20 +43,11 @@ def verify_credential(
     structure, validity, proof, and the key/issuer binding are still enforced.
     When a set, the issuer DID must be a member, else ``UntrustedIssuer``.
     """
-    try:
-        import pyshacl
-        from rdflib import Graph
-    except ImportError as exc:
-        raise ImportError(
-            "verify_credential() requires pyshacl and rdflib: "
-            "pip install 'pythia-edc[trust]'"
-        ) from exc
-
     now = now or datetime.now(UTC)
     trusted = set(trust_list) if trust_list is not None else None
 
     _precheck_structure(credential)
-    _shacl_validate(credential, pyshacl, Graph)
+    _shacl_validate(credential)
     if trusted is not None:
         _check_issuer_trusted(credential, trusted)
     _check_validity_window(credential, now)
@@ -148,7 +123,7 @@ def _precheck_structure(credential: dict) -> None:
         )
 
 
-def _shacl_validate(credential: dict, pyshacl, graph_cls) -> None:
+def _shacl_validate(credential: dict) -> None:
     doc = dict(credential)
 
     # Validate against a self-contained local context only. The shape checks
@@ -162,25 +137,10 @@ def _shacl_validate(credential: dict, pyshacl, graph_cls) -> None:
 
     doc["@type"] = "VerifiableCredential"
 
-    data_graph = graph_cls()
-    data_graph.parse(data=json.dumps(doc), format="json-ld")
-
-    shape_graph = graph_cls()
-    shape_graph.parse(_default_shape_path(), format="turtle")
-
-    conforms, results_graph, results_text = pyshacl.validate(
-        data_graph,
-        shacl_graph=shape_graph,
-        inference="none",
-        abort_on_first=False,
-        allow_infos=False,
-        allow_warnings=False,
-    )
-
-    if not conforms:
-        failures = _parse_results(results_graph)
+    failures = _shacl.check_credential(doc)
+    if failures:
         raise CredentialError(
-            f"Credential failed SHACL validation: {results_text.strip()}",
+            f"Credential failed SHACL validation: {_shacl.report_text(failures).strip()}",
             failures=failures,
         )
 
@@ -224,18 +184,6 @@ def _verify_proof(credential: dict) -> None:
     Final pipeline step: a structurally valid, in-date VC must also carry a proof
     whose signature verifies against the public key in its verificationMethod.
     """
-    try:
-        import base64
-
-        import jcs  # type: ignore[import-untyped]
-        from cryptography.exceptions import InvalidSignature
-        from cryptography.hazmat.primitives.asymmetric import ed25519
-    except ImportError as exc:
-        raise ImportError(
-            "_verify_proof() requires cryptography and jcs: "
-            "pip install 'pythia-edc[trust]'"
-        ) from exc
-
     proof = credential.get("proof")
     if isinstance(proof, list):
         # Simplification: this slice verifies only the first proof.
@@ -279,7 +227,7 @@ def _verify_proof(credential: dict) -> None:
             ],
         )
 
-    public_key = _resolve_ed25519_did_key(method, ed25519)
+    public_key = _resolve_ed25519_did_key(method)
 
     jws = proof.get("jws")
     if not isinstance(jws, str) or jws.count(".") != 2:
@@ -296,7 +244,7 @@ def _verify_proof(credential: dict) -> None:
     header_b64, _payload_b64, signature_b64 = jws.split(".")
 
     try:
-        header = json.loads(_b64url_decode(base64, header_b64))
+        header = json.loads(_b64url_decode(header_b64))
     except (ValueError, json.JSONDecodeError):
         raise CredentialError(
             "Credential proof has an unreadable JWS header",
@@ -336,21 +284,21 @@ def _verify_proof(credential: dict) -> None:
     # Detached JWS over an unencoded payload (RFC 7797): the signing input is
     # ASCII(header_b64) + "." + <JCS-canonical bytes of the VC sans proof>.
     payload = {k: v for k, v in credential.items() if k != "proof"}
-    signing_input = header_b64.encode("ascii") + b"." + jcs.canonicalize(payload)
-
     try:
-        signature = _b64url_decode(base64, signature_b64)
-        public_key.verify(signature, signing_input)
-    except InvalidSignature:
+        signing_input = header_b64.encode("ascii") + b"." + _jcs.canonicalize(payload)
+    except (ValueError, TypeError, OverflowError) as exc:
         raise CredentialError(
-            "Credential proof signature is invalid",
+            "Credential cannot be canonicalized for signature verification",
             failures=[
                 TrustFailure(
-                    message="JWS signature does not verify against the credential's public key",
+                    message=f"credential is not canonicalizable JSON: {exc}",
                     constraint="InvalidSignature",
                 )
             ],
-        )
+        ) from exc
+
+    try:
+        signature = _b64url_decode(signature_b64)
     except ValueError:
         # Malformed base64url in the signature segment (attacker-controlled).
         raise CredentialError(
@@ -364,8 +312,32 @@ def _verify_proof(credential: dict) -> None:
             ],
         )
 
+    try:
+        valid = _ed25519.verify(public_key, signature, signing_input)
+    except _ed25519.Ed25519Unavailable as exc:
+        # Never "valid" when the check could not run: refuse, and say why.
+        raise CredentialError(
+            f"Credential signature could not be checked: {exc}",
+            failures=[
+                TrustFailure(
+                    message=f"signature verification is unavailable: {exc}",
+                    constraint="VerificationUnavailable",
+                )
+            ],
+        ) from exc
+    if not valid:
+        raise CredentialError(
+            "Credential proof signature is invalid",
+            failures=[
+                TrustFailure(
+                    message="JWS signature does not verify against the credential's public key",
+                    constraint="InvalidSignature",
+                )
+            ],
+        )
 
-def _resolve_ed25519_did_key(method: object, ed25519) -> Ed25519PublicKey:
+
+def _resolve_ed25519_did_key(method: object) -> bytes:
     """Decode an Ed25519 public key from a did:key verificationMethod."""
     failure = TrustFailure(
         message="proof verificationMethod is not a supported Ed25519 did:key",
@@ -389,7 +361,7 @@ def _resolve_ed25519_did_key(method: object, ed25519) -> Ed25519PublicKey:
     if len(decoded) != 34 or decoded[0] != 0xED or decoded[1] != 0x01:
         raise CredentialError("Unsupported verification key", failures=[failure])
 
-    return ed25519.Ed25519PublicKey.from_public_bytes(decoded[2:])
+    return decoded[2:]
 
 
 _B58_ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
@@ -408,7 +380,7 @@ def _b58btc_decode(text: str) -> bytes:
     return b"\x00" * pad + body
 
 
-def _b64url_decode(base64, segment: str) -> bytes:
+def _b64url_decode(segment: str) -> bytes:
     """base64url-decode a JWS segment, restoring stripped padding."""
     padded = segment + "=" * (-len(segment) % 4)
     return base64.urlsafe_b64decode(padded.encode("ascii"))
@@ -478,41 +450,3 @@ def _issuer_id(issuer: object) -> str | None:
         if isinstance(value, str) and value.strip():
             return value.strip()
     return None
-
-
-def _parse_results(results_graph: Graph) -> list[TrustFailure]:
-    """Extract structured TrustFailures from a pyshacl results graph."""
-    from rdflib import RDF, Namespace
-
-    sh = Namespace(_SHACL_NS)
-
-    def _str(graph: Graph, subject: Node, predicate: Node) -> str | None:
-        value = graph.value(subject, predicate)
-        if value is None:
-            return None
-        return _localname(str(value))
-
-    failures: list[TrustFailure] = []
-    for result in results_graph.subjects(RDF.type, sh.ValidationResult):
-        failures.append(
-            TrustFailure(
-                message=_raw(results_graph.value(result, sh.resultMessage)),
-                focus_node=_str(results_graph, result, sh.focusNode),
-                result_path=_str(results_graph, result, sh.resultPath),
-                value=_raw(results_graph.value(result, sh.value)),
-                constraint=_str(results_graph, result, sh.sourceConstraintComponent),
-                severity=_str(results_graph, result, sh.resultSeverity),
-            )
-        )
-    return failures
-
-
-def _raw(value: object) -> str | None:
-    return None if value is None else str(value)
-
-
-def _localname(iri: str) -> str:
-    for sep in ("#", "/"):
-        if sep in iri:
-            return iri.rsplit(sep, 1)[-1]
-    return iri

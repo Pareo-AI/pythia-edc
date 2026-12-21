@@ -84,7 +84,7 @@ def _cmd_ask(args: argparse.Namespace) -> int:
     except ValueError as exc:  # e.g. no providers configured
         print(f"error: {exc}", file=sys.stderr)
         return 2
-    except ImportError as exc:  # missing optional extra (e.g. pythia-edc[ask])
+    except ImportError as exc:  # a missing optional module
         print(f"error: {exc}", file=sys.stderr)
         return 2
     except PythiaError as exc:

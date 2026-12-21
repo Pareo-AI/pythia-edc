@@ -5,75 +5,71 @@ from __future__ import annotations
 import ssl
 
 import pytest
+from support import TestCA
 
 from pythia.config import ConnectorConfig, TLSConfig
 
-trustme = pytest.importorskip("trustme")
-
-
-# ── real cert material (httpx_kwargs eagerly loads CA / client cert files) ────
+# ── real cert material (ssl_context eagerly loads CA / client cert files) ─────
 
 
 @pytest.fixture(scope="module")
-def _ca():
-    return trustme.CA()
+def _ca(tmp_path_factory):
+    return TestCA(str(tmp_path_factory.mktemp("cfg-tls")))
 
 
 @pytest.fixture(scope="module")
-def ca_file(_ca, tmp_path_factory) -> str:
-    path = tmp_path_factory.mktemp("cfg-tls") / "ca.pem"
-    _ca.cert_pem.write_to_path(str(path))
-    return str(path)
+def ca_file(_ca) -> str:
+    return _ca.cert
 
 
 @pytest.fixture(scope="module")
 def client_pem(_ca, tmp_path_factory) -> dict:
-    leaf = _ca.issue_cert("client@pythia.test")
-    d = tmp_path_factory.mktemp("cfg-cc")
-    cert, key, combined = d / "c.pem", d / "k.pem", d / "combined.pem"
-    leaf.cert_chain_pems[0].write_to_path(str(cert))
-    leaf.private_key_pem.write_to_path(str(key))
-    leaf.private_key_and_cert_chain_pem.write_to_path(str(combined))
-    return {"cert": str(cert), "key": str(key), "combined": str(combined)}
+    cert, key = _ca.issue("client", san="DNS:client.pythia.test", usage="clientAuth")
+    combined = tmp_path_factory.mktemp("cfg-cc") / "combined.pem"
+    with open(cert) as c, open(key) as k:
+        combined.write_text(c.read() + k.read())
+    return {"cert": cert, "key": key, "combined": str(combined)}
 
 
-# ── TLSConfig.httpx_kwargs ──────────────────────────────────────────────────
+# ── TLSConfig.ssl_context ───────────────────────────────────────────────────
 
 
 def test_tls_defaults():
-    kw = TLSConfig().httpx_kwargs()
-    assert kw == {"verify": True}
-    assert "cert" not in kw
+    ctx = TLSConfig().ssl_context()
+    assert isinstance(ctx, ssl.SSLContext)
+    assert ctx.verify_mode == ssl.CERT_REQUIRED
+    assert ctx.check_hostname is True
 
 
 def test_tls_verify_false():
-    assert TLSConfig(verify=False).httpx_kwargs() == {"verify": False}
+    ctx = TLSConfig(verify=False).ssl_context()
+    assert ctx.verify_mode == ssl.CERT_NONE
+    assert ctx.check_hostname is False
 
 
 def test_tls_ca_bundle_builds_verifying_context(ca_file):
-    kw = TLSConfig(ca_bundle=ca_file).httpx_kwargs()
-    assert isinstance(kw["verify"], ssl.SSLContext)
-    assert kw["verify"].verify_mode == ssl.CERT_REQUIRED
-    assert "cert" not in kw
+    ctx = TLSConfig(ca_bundle=ca_file).ssl_context()
+    assert isinstance(ctx, ssl.SSLContext)
+    assert ctx.verify_mode == ssl.CERT_REQUIRED
 
 
 def test_tls_client_cert_and_key_builds_context(ca_file, client_pem):
-    kw = TLSConfig(
+    ctx = TLSConfig(
         ca_bundle=ca_file, client_cert=client_pem["cert"], client_key=client_pem["key"]
-    ).httpx_kwargs()
-    assert isinstance(kw["verify"], ssl.SSLContext)
+    ).ssl_context()
+    assert isinstance(ctx, ssl.SSLContext)
 
 
 def test_tls_client_cert_only_combined_pem(client_pem):
     # A single PEM holding both cert and key, no separate key file.
-    kw = TLSConfig(client_cert=client_pem["combined"]).httpx_kwargs()
-    assert isinstance(kw["verify"], ssl.SSLContext)
+    ctx = TLSConfig(client_cert=client_pem["combined"]).ssl_context()
+    assert isinstance(ctx, ssl.SSLContext)
 
 
 def test_tls_verify_false_with_ca_disables_verification(ca_file):
-    kw = TLSConfig(verify=False, ca_bundle=ca_file).httpx_kwargs()
-    assert kw["verify"].verify_mode == ssl.CERT_NONE
-    assert kw["verify"].check_hostname is False
+    ctx = TLSConfig(verify=False, ca_bundle=ca_file).ssl_context()
+    assert ctx.verify_mode == ssl.CERT_NONE
+    assert ctx.check_hostname is False
 
 
 # ── TLSConfig.from_env ──────────────────────────────────────────────────────

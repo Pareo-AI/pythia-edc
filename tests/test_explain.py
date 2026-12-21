@@ -6,8 +6,8 @@ structured TrustFailures. The LLMExplainer test runs against a local LM Studio
 server and skips if it is unreachable.
 """
 
-import httpx
 import pytest
+from support import llm_up
 
 from pythia.errors import TrustError, TrustFailure
 from pythia.explain import LLMExplainer, TemplateExplainer
@@ -24,10 +24,7 @@ BAD_OFFER_MISSING_TARGET = {
 
 
 def _llm_up() -> bool:
-    try:
-        return httpx.get(f"{LMSTUDIO_URL}/models", timeout=2.0).status_code == 200
-    except Exception:
-        return False
+    return llm_up(LMSTUDIO_URL)
 
 
 # ── trust.py now yields structured failures ────────────────────────────────────

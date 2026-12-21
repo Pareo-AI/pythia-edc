@@ -19,7 +19,6 @@ from __future__ import annotations
 
 import os
 
-import httpx
 import pytest
 from conftest import (
     API_KEY,
@@ -28,15 +27,13 @@ from conftest import (
     PROVIDER_ID,
     PROVIDERS,
 )
+from support import llm_up
 
 LMSTUDIO_URL = "http://localhost:1234/v1"
 
 
 def _llm_up() -> bool:
-    try:
-        return httpx.get(f"{LMSTUDIO_URL}/models", timeout=2.0).status_code == 200
-    except Exception:
-        return False
+    return llm_up(LMSTUDIO_URL)
 
 pytestmark = pytest.mark.skipif(
     not os.environ.get("EDC_LIVE"),

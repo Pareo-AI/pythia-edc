@@ -24,13 +24,6 @@ import asyncio
 import os
 import sys
 
-# Quiet the model-loading progress bar and framework chatter so the rendered
-# table is the star of the terminal output. Must be set before any HF/
-# transformers import (sentence-transformers loads lazily inside ds.ask()).
-os.environ.setdefault("HF_HUB_DISABLE_PROGRESS_BARS", "1")
-os.environ.setdefault("TRANSFORMERS_VERBOSITY", "error")
-os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
-
 from pythia import DataSpace  # noqa: E402
 from pythia.config import ConnectorConfig  # noqa: E402
 from pythia.synthesize import Answer  # noqa: E402
@@ -68,19 +61,6 @@ def _dataspace() -> tuple[DataSpace, bool]:
     return ds, is_local_demo
 
 
-def _rich_console():
-    """A Rich console when stdout is an interactive terminal and Rich is installed;
-    otherwise None — fall back to plain markdown so piped/redirected output stays
-    parseable (and the library/MCP layer is never touched)."""
-    if not sys.stdout.isatty():
-        return None
-    try:
-        from rich.console import Console
-    except ImportError:
-        return None
-    return Console()
-
-
 def _cell(value: object) -> str:
     """Format one table cell — thousands separators for numbers, str for the rest."""
     if isinstance(value, bool):
@@ -100,12 +80,8 @@ def _column_numeric(table: list[dict], key: str) -> bool:
 
 
 def _display(result: object) -> None:
-    console = _rich_console()
-
     if result is None:
-        print("No matching data found.") if console is None else console.print(
-            "[yellow]No matching data found.[/]"
-        )
+        print("No matching data found.")
         return
 
     if isinstance(result, bytes):
@@ -116,42 +92,46 @@ def _display(result: object) -> None:
         return
 
     if isinstance(result, Answer):
-        if console is None:
-            print(result.to_markdown())
+        # An aligned plain-text table on an interactive terminal; markdown when piped
+        # or redirected, so that output stays parseable.
+        if sys.stdout.isatty():
+            _display_answer_text(result)
         else:
-            _display_answer_rich(console, result)
+            print(result.to_markdown())
         return
 
     print(str(result))
 
 
-def _display_answer_rich(console, answer: Answer) -> None:
-    from rich.table import Table
-
+def _display_answer_text(answer: Answer) -> None:
+    print(answer.query)
     if answer.table:
-        headers = list(answer.table[0].keys())
-        table = Table(title=answer.query, header_style="bold", title_style="bold cyan")
-        for h in headers:
-            table.add_column(
-                str(h), justify="right" if _column_numeric(answer.table, h) else "left"
-            )
-        for row in answer.table:
-            table.add_row(*[_cell(row.get(h)) for h in headers])
-        console.print(table)
+        headers = [str(h) for h in answer.table[0].keys()]
+        rows = [[_cell(row.get(h)) for h in headers] for row in answer.table]
+        numeric = [_column_numeric(answer.table, h) for h in headers]
+        widths = [max(len(h), *(len(r[i]) for r in rows)) for i, h in enumerate(headers)]
+
+        def line(cells: list[str]) -> str:
+            return "  ".join(
+                c.rjust(widths[i]) if numeric[i] else c.ljust(widths[i])
+                for i, c in enumerate(cells)
+            ).rstrip()
+
+        print(line(headers))
+        print("  ".join("-" * w for w in widths))
+        for r in rows:
+            print(line(r))
     else:
-        console.print("[yellow]No rows returned.[/]")
+        print("No rows returned.")
 
     if answer.note:
-        console.print(f"[yellow]Note:[/] {answer.note}")
+        print(f"Note: {answer.note}")
 
     if answer.sources:
-        console.print("[dim]Sources:[/]")
+        print("Sources:")
         for s in answer.sources:
             title = s.get("title") or "(untitled)"
-            console.print(
-                f"[dim]  • {s.get('asset_id', '?')} from "
-                f"{s.get('provider_id', '?')} — {title}[/]"
-            )
+            print(f"  - {s.get('asset_id', '?')} from {s.get('provider_id', '?')}: {title}")
 
 
 async def _ask_once(ds: DataSpace, query: str, **kw: object) -> None:

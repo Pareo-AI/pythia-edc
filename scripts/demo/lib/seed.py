@@ -15,12 +15,13 @@ Idempotent: 409 Conflict responses are treated as success (already exists).
 Run via ``./demo up`` (internal helper: scripts/demo/lib/seed.py).
 """
 import json
+import json as json_module
 import os
 import sys
 
-import httpx
-
+from pythia._net import fetch
 from pythia.config import TLSConfig
+from pythia.errors import ConnectorError
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import datasets
@@ -57,7 +58,35 @@ def assets_for(provider_id: str | None) -> list[dict]:
     ]
 
 
-def ok_or_die(r: httpx.Response, label: str) -> bool:
+class _Client:
+    """A POST helper over pythia._net.fetch with one TLS context and a 15 s timeout."""
+
+    def __init__(self, tls: TLSConfig) -> None:
+        self._context = tls.ssl_context()
+
+    def post(self, url: str, headers: dict, json: dict) -> "_Reply":
+        try:
+            resp = fetch(
+                "POST",
+                url,
+                headers=headers,
+                body=json_module.dumps(json).encode("utf-8"),
+                timeout=15.0,
+                context=self._context,
+                cap=10 * 1024 * 1024,
+            )
+        except ConnectorError as exc:
+            return _Reply(0, str(exc))
+        return _Reply(resp.status, resp.body.decode("utf-8", errors="replace"))
+
+
+class _Reply:
+    def __init__(self, status_code: int, text: str) -> None:
+        self.status_code = status_code
+        self.text = text
+
+
+def ok_or_die(r: _Reply, label: str) -> bool:
     """Return True if success or already-exists (409), abort otherwise."""
     if r.status_code in (200, 201, 204):
         print(f"  [OK {r.status_code}] {label}")
@@ -69,7 +98,7 @@ def ok_or_die(r: httpx.Response, label: str) -> bool:
     return False
 
 
-def seed_asset(client: httpx.Client, mgmt_url: str, asset: dict) -> bool:
+def seed_asset(client: _Client, mgmt_url: str, asset: dict) -> bool:
     body = {
         "@context": {"@vocab": "https://w3id.org/edc/v0.0.1/ns/"},
         "@id": asset["id"],
@@ -89,7 +118,7 @@ def seed_asset(client: httpx.Client, mgmt_url: str, asset: dict) -> bool:
     return ok_or_die(r, f"asset:{asset['id']}")
 
 
-def seed_policy(client: httpx.Client, mgmt_url: str) -> bool:
+def seed_policy(client: _Client, mgmt_url: str) -> bool:
     body = {
         "@context": {
             "@vocab": "https://w3id.org/edc/v0.0.1/ns/",
@@ -108,7 +137,7 @@ def seed_policy(client: httpx.Client, mgmt_url: str) -> bool:
     return ok_or_die(r, f"policy:{POLICY_ID}")
 
 
-def seed_contract_definition(client: httpx.Client, mgmt_url: str) -> bool:
+def seed_contract_definition(client: _Client, mgmt_url: str) -> bool:
     """One contract definition with empty assetsSelector — matches all assets."""
     body = {
         "@context": {"@vocab": "https://w3id.org/edc/v0.0.1/ns/"},
@@ -121,7 +150,7 @@ def seed_contract_definition(client: httpx.Client, mgmt_url: str) -> bool:
     return ok_or_die(r, f"contractdefinition:{CONTRACT_DEF_ID}")
 
 
-def seed_one(client: httpx.Client, mgmt_url: str, assets: list[dict]) -> bool:
+def seed_one(client: _Client, mgmt_url: str, assets: list[dict]) -> bool:
     """Seed a single connector with the given assets + shared policy + contract def."""
     all_ok = True
 
@@ -166,7 +195,8 @@ def main():
     tls = TLSConfig.from_env()
     seeded_ids: list[str] = []
     all_ok = True
-    with httpx.Client(timeout=15.0, **tls.httpx_kwargs()) as client:
+    client = _Client(tls)
+    if True:
         for target in targets:
             assets = assets_for(target.get("id"))
             if not assets:

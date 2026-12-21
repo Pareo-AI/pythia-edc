@@ -1,5 +1,5 @@
 """
-Unit tests for negotiation state machine using httpx mock.
+Unit tests for negotiation state machine with a mocked EDC client.
 
 Tests cover:
 - Happy path: REQUESTED → FINALIZED

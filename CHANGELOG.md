@@ -7,6 +7,38 @@ versions may include breaking changes).
 
 ## [Unreleased]
 
+### Changed (breaking)
+- **No dependencies.** `pip install pythia-edc` now installs nothing else, and the
+  extras `ask`, `mcp`, `trust`, `explain`, `synth`, `cli`, `all` and `dev` are gone
+  (installing with an extra name only prints a pip warning). The package uses the
+  standard library and the `openssl` command line. Replaced: `httpx` (HTTP on `urllib`,
+  in a worker thread; no redirects are followed, size caps and TLS settings kept),
+  `pydantic` (dataclasses with the same field names, aliases and JSON; bad input raises
+  `pythia.models.ValidationError`, a `ValueError`), `anyio` (was unused), `mcp` (own
+  JSON-RPC loop, same answers), `sentence-transformers` (embeddings over HTTP),
+  `pyshacl` and `rdflib` (the two built-in shapes are checked directly), `cryptography`
+  (Ed25519 through `openssl`), `jcs` (RFC 8785 in `pythia._jcs`), `rich` (demo only).
+- Network failures and HTTP errors on the data-plane fetch now raise
+  `pythia.errors.ConnectorError` (with `status_code`) instead of `httpx` exceptions.
+  `EDCClient` raises it for unreachable connectors, timeouts and TLS failures too.
+- `TLSConfig.httpx_kwargs()` is replaced by `TLSConfig.ssl_context()`.
+- `ds.ask()` ranks through an OpenAI-compatible `/v1/embeddings` endpoint: set
+  `PYTHIA_EMBED_BASE_URL` (or `PYTHIA_LLM_BASE_URL`), optionally `PYTHIA_EMBED_MODEL`.
+  Without one it raises `pythia.errors.EmbeddingError`. `pythia.ask` no longer imports
+  `sentence_transformers`; `_get_model` is gone.
+- `validate_offer(..., shape_path=...)` is no longer supported (a custom SHACL shape needs
+  a full SHACL engine); passing it raises `ValueError`. The built-in shapes are unchanged
+  and are checked without an RDF engine, with the same failures and fields.
+- Credential verification needs `openssl` (1.1.1+) on `PATH`. If it is missing or lacks
+  Ed25519, the credential is refused (`VerificationUnavailable`), never accepted.
+- MCP server: `create_server()` returns `pythia.mcp.Server` (with `handle_message`,
+  `serve`, `run`) instead of an SDK `Server`. `serverInfo.version` is now the package
+  version (the SDK sent an empty string). A missing `query` is a tool error
+  (`isError`), not a JSON-RPC internal error. Unparseable input gets a `-32700`
+  reply. Progress lines that the library prints go to stderr, so they cannot corrupt
+  the protocol stream on stdout.
+- Tests run with plain `pytest` (no plugins); the dev dependency group is removed.
+
 ### Fixed
 - The default `LLMSynthesizer` (the `ds.ask()` answer) now honours
   `PYTHIA_LLM_MODEL`. It used a hardcoded model id, so only the explainer

@@ -1,9 +1,11 @@
 """
 Natural language interface for data space queries.
 
-Uses sentence-transformers (ibm-granite/granite-embedding-97m-multilingual-r2,
-~130MB, fully offline) to rank EDC asset catalog descriptions against a natural
-language query, then auto-negotiates and fetches the best match.
+Embeds the query and the EDC asset catalog descriptions through an OpenAI-compatible
+``/v1/embeddings`` endpoint (the LM Studio server that ``pythia.llm`` already talks to;
+see :func:`pythia.llm.embed`), ranks them by cosine similarity in plain Python, then
+auto-negotiates and fetches the best match. Set ``PYTHIA_EMBED_BASE_URL`` (or
+``PYTHIA_LLM_BASE_URL``) and, if needed, ``PYTHIA_EMBED_MODEL``.
 
 By default ``ask()`` returns a readable :class:`~pythia.synthesize.Answer`: on
 success a synthesized table + provenance; on a trust refusal or empty result an
@@ -12,20 +14,24 @@ Explainer). Pass ``raw=True`` to get the best-matching asset's raw bytes instead
 (the developer/agent contract, and the automatic path for non-tabular/binary
 assets). Synthesis and explanation share one local renderer, so both stay offline.
 
-Model choice: benchmarked against MTEB leaderboard for small models (≤150M params).
+Model choice (the default embedding model id): benchmarked against MTEB leaderboard for
+small models (≤150M params).
 granite-embedding-97m-multilingual-r2 scores highest on retrieval (60.32 vs 36.26
 for bge-small-en-v1.5) and wins on all 4 benchmark queries. Multilingual support
 is a bonus for international Gaia-X deployments (German, French, etc.).
 
-Validated: 4/4 correct across exact + paraphrase queries (2026-05-25).
+Validated with a local sentence-transformers run: 4/4 correct across exact + paraphrase
+queries (2026-05-25).
 """
 
 from __future__ import annotations
 
 import asyncio
+import math
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from .llm import embed
 from .models import Catalog, CatalogAsset, negotiation_policy
 
 if TYPE_CHECKING:
@@ -35,9 +41,6 @@ if TYPE_CHECKING:
     from .explain import Explainer
     from .synthesize import Answer, Synthesizer
 
-_MODEL_NAME = "ibm-granite/granite-embedding-97m-multilingual-r2"
-_model = None  # lazy-loaded singleton
-
 # granite cos-sim scores compress high: calibration on the demo catalog put
 # off-topic queries (pizza, weather, sourdough) at 0.66–0.79 and on-topic ones
 # at ≥0.90, so 0.82 separates them. Below this we treat the query as unmatched
@@ -45,12 +48,10 @@ _model = None  # lazy-loaded singleton
 DEFAULT_MIN_SCORE = 0.82
 
 
-def _get_model():
-    global _model
-    if _model is None:
-        from sentence_transformers import SentenceTransformer
-        _model = SentenceTransformer(_MODEL_NAME)
-    return _model
+def _cosine(a: list[float], b: list[float]) -> float:
+    dot = sum(x * y for x, y in zip(a, b, strict=True))
+    norm = math.sqrt(sum(x * x for x in a)) * math.sqrt(sum(y * y for y in b))
+    return dot / norm if norm else 0.0
 
 
 @dataclass
@@ -67,10 +68,6 @@ def rank_assets(query: str, catalogs: list[Catalog]) -> list[RankedAsset]:
 
     Returns list of RankedAsset sorted by score descending.
     """
-    from sentence_transformers import util
-
-    model = _get_model()
-
     all_assets: list[tuple[CatalogAsset, Catalog]] = []
     descriptions: list[str] = []
 
@@ -87,9 +84,8 @@ def rank_assets(query: str, catalogs: list[Catalog]) -> list[RankedAsset]:
     if not all_assets:
         return []
 
-    query_emb = model.encode(query, convert_to_tensor=True)
-    asset_embs = model.encode(descriptions, convert_to_tensor=True)
-    scores = util.cos_sim(query_emb, asset_embs)[0].tolist()
+    vectors = embed([query, *descriptions])
+    scores = [_cosine(vectors[0], vec) for vec in vectors[1:]]
 
     ranked = sorted(
         zip(scores, all_assets),
@@ -282,7 +278,7 @@ class AskController:
         total_assets = sum(len(c.assets) for c in catalogs)
         print(f"[pythia] ranking {total_assets} asset(s) across {len(catalogs)} provider(s)")
 
-        ranked = rank_assets(query, catalogs)
+        ranked = await asyncio.to_thread(rank_assets, query, catalogs)
 
         if not ranked:
             print("[pythia] no assets found in any catalog")

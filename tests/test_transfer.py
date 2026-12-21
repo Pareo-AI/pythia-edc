@@ -13,12 +13,13 @@ Tests cover:
 
 from __future__ import annotations
 
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock
 
 import pytest
+from support import FakeServer, Script
 
 from pythia._http import EDCClient
-from pythia.errors import EDRError, TransferError, TransferTimeout
+from pythia.errors import ConnectorError, EDRError, TransferError, TransferTimeout
 from pythia.transfer import TransferController
 
 
@@ -160,72 +161,24 @@ async def test_request_body_structure(mock_client):
     assert body["transferType"] == "HttpData-PULL"
 
 
-# ── fetch_data: streaming, auth header, and the response-size cap ─────────────
-
-
-class _FakeStream:
-    """Minimal async-streaming httpx.Response stand-in for fetch_data tests."""
-
-    def __init__(self, chunks: list[bytes], headers: dict | None = None) -> None:
-        self._chunks = chunks
-        self.headers = headers if headers is not None else {}
-        self.status_code = 200
-
-    def raise_for_status(self) -> None:
-        pass
-
-    async def aiter_bytes(self):
-        for chunk in self._chunks:
-            yield chunk
-
-    async def __aenter__(self) -> _FakeStream:
-        return self
-
-    async def __aexit__(self, *args: object) -> bool:
-        return False
-
-
-class _FakeStreamClient:
-    """Stands in for httpx.AsyncClient; records the last stream() call."""
-
-    last_call: tuple | None = None
-
-    def __init__(self, chunks: list[bytes], headers: dict | None = None) -> None:
-        self._chunks = chunks
-        self._headers = headers
-
-    def __call__(self, *args: object, **kwargs: object) -> _FakeStreamClient:
-        return self  # construction: httpx.AsyncClient(...) → self
-
-    async def __aenter__(self) -> _FakeStreamClient:
-        return self
-
-    async def __aexit__(self, *args: object) -> bool:
-        return False
-
-    def stream(self, method: str, url: str, headers: dict | None = None) -> _FakeStream:
-        type(self).last_call = (method, url, headers)
-        return _FakeStream(self._chunks, self._headers)
+# ── fetch_data: auth header and the response-size cap (real local server) ────
 
 
 @pytest.mark.asyncio
 async def test_fetch_data_uses_auth_header():
-    """fetch_data streams and sends the Authorization header from the EDR token."""
+    """fetch_data sends the Authorization header from the EDR token."""
     from pythia.models import EDRToken
 
-    edr = EDRToken(endpoint="http://provider:19291/public", authorization="eyJhbGci.test")
-    ctrl = TransferController(AsyncMock(spec=EDCClient))
-    fake = _FakeStreamClient([b'{"data', b'":1}'], headers={"Content-Length": "10"})
-
-    with patch("httpx.AsyncClient", fake):
+    body = b'{"data":1}'
+    with FakeServer(Script(200, {"Content-Length": str(len(body))}, [b'{"data', b'":1}'])) as srv:
+        edr = EDRToken(endpoint=f"{srv.url}/public", authorization="eyJhbGci.test")
+        ctrl = TransferController(AsyncMock(spec=EDCClient))
         data = await ctrl.fetch_data(edr)
 
-    assert data == b'{"data":1}'
-    assert _FakeStreamClient.last_call == (
-        "GET",
-        "http://provider:19291/public",
-        {"Authorization": "eyJhbGci.test"},
-    )
+    assert data == body
+    (request,) = srv.requests
+    assert (request.method, request.path) == ("GET", "/public")
+    assert request.headers["Authorization"] == "eyJhbGci.test"
 
 
 @pytest.mark.asyncio
@@ -233,12 +186,10 @@ async def test_fetch_data_aborts_on_streamed_overflow():
     """A body streaming past the cap raises EDRError (no declared Content-Length)."""
     from pythia.models import EDRToken
 
-    edr = EDRToken(endpoint="http://provider/data", authorization="tok")
-    ctrl = TransferController(AsyncMock(spec=EDCClient), max_response_bytes=8)
     # Three 4-byte chunks = 12 bytes > 8-byte cap; no Content-Length header.
-    fake = _FakeStreamClient([b"aaaa", b"bbbb", b"cccc"], headers={})
-
-    with patch("httpx.AsyncClient", fake):
+    with FakeServer(Script(200, {}, [b"aaaa", b"bbbb", b"cccc"])) as srv:
+        edr = EDRToken(endpoint=f"{srv.url}/data", authorization="tok")
+        ctrl = TransferController(AsyncMock(spec=EDCClient), max_response_bytes=8)
         with pytest.raises(EDRError, match="exceeded the 8-byte cap"):
             await ctrl.fetch_data(edr)
 
@@ -248,11 +199,9 @@ async def test_fetch_data_fails_fast_on_declared_length():
     """A Content-Length over the cap is rejected before any body is read."""
     from pythia.models import EDRToken
 
-    edr = EDRToken(endpoint="http://provider/data", authorization="tok")
-    ctrl = TransferController(AsyncMock(spec=EDCClient), max_response_bytes=8)
-    fake = _FakeStreamClient([b"x"], headers={"Content-Length": "1000000"})
-
-    with patch("httpx.AsyncClient", fake):
+    with FakeServer(Script(200, {"Content-Length": "1000000"}, [b"x"])) as srv:
+        edr = EDRToken(endpoint=f"{srv.url}/data", authorization="tok")
+        ctrl = TransferController(AsyncMock(spec=EDCClient), max_response_bytes=8)
         with pytest.raises(EDRError, match="declares 1000000 bytes"):
             await ctrl.fetch_data(edr)
 
@@ -262,10 +211,21 @@ async def test_fetch_data_per_call_cap_override():
     """max_bytes on the call overrides the controller default."""
     from pythia.models import EDRToken
 
-    edr = EDRToken(endpoint="http://provider/data", authorization="tok")
-    ctrl = TransferController(AsyncMock(spec=EDCClient), max_response_bytes=1024)
-    fake = _FakeStreamClient([b"aaaa", b"bbbb"], headers={})
-
-    with patch("httpx.AsyncClient", fake):
+    with FakeServer(Script(200, {}, [b"aaaa", b"bbbb"])) as srv:
+        edr = EDRToken(endpoint=f"{srv.url}/data", authorization="tok")
+        ctrl = TransferController(AsyncMock(spec=EDCClient), max_response_bytes=1024)
         with pytest.raises(EDRError, match="exceeded the 4-byte cap"):
             await ctrl.fetch_data(edr, max_bytes=4)
+
+
+@pytest.mark.asyncio
+async def test_fetch_data_http_error_raises_connector_error():
+    """A 4xx/5xx from the provider is a ConnectorError carrying the status code."""
+    from pythia.models import EDRToken
+
+    with FakeServer(Script(403, {"Content-Length": "0"}, [])) as srv:
+        edr = EDRToken(endpoint=f"{srv.url}/data", authorization="tok")
+        ctrl = TransferController(AsyncMock(spec=EDCClient))
+        with pytest.raises(ConnectorError) as exc:
+            await ctrl.fetch_data(edr)
+    assert exc.value.status_code == 403

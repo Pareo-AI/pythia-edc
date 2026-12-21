@@ -25,10 +25,10 @@ Covers:
 - ds.ask() end-to-end natural language query
 """
 
+import asyncio
 import json
 import os
 
-import httpx
 import pytest
 from conftest import (
     API_KEY,
@@ -38,6 +38,7 @@ from conftest import (
     PROVIDER_ID,
     PROVIDER_MANAGEMENT,
 )
+from support import AsyncClient
 
 pytestmark = pytest.mark.skipif(
     not os.environ.get("EDC_LIVE"),
@@ -55,7 +56,7 @@ async def _seed_provider():
     """Create asset, policy, and contract definition on provider connector."""
     headers = {API_KEY_HEADER: API_KEY, "Content-Type": "application/json"}
 
-    async with httpx.AsyncClient(timeout=10.0) as client:
+    async with AsyncClient(timeout=10.0) as client:
         BASE = PROVIDER_MANAGEMENT  # http://localhost:19193/management
 
         # 1. Create asset
@@ -129,9 +130,9 @@ async def _seed_provider():
 
 
 @pytest.fixture(scope="module", autouse=True)
-async def seed_provider():
+def seed_provider():
     """Seed provider with test data before integration tests."""
-    await _seed_provider()
+    asyncio.run(_seed_provider())
     yield
 
 
@@ -140,7 +141,7 @@ async def seed_provider():
 @pytest.mark.asyncio
 async def test_connector_health():
     """Both connectors respond on management port (any non-connection-error = alive)."""
-    async with httpx.AsyncClient(timeout=5.0) as client:
+    async with AsyncClient(timeout=5.0) as client:
         for url in [PROVIDER_MANAGEMENT, CONSUMER_MANAGEMENT]:
             # POST /v3/assets/request with empty body → 400/422 means the connector is alive
             r = await client.post(

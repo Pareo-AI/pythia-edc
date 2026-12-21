@@ -13,8 +13,8 @@ import subprocess
 import sys
 from unittest.mock import AsyncMock, MagicMock
 
-import httpx
 import pytest
+from support import llm_up
 
 from pythia.llm import DEFAULT_MODEL, LMStudioClient
 from pythia.synthesize import Answer, FetchedAsset, LLMSynthesizer
@@ -24,10 +24,7 @@ LIVE_MODEL = DEFAULT_MODEL
 
 
 def _llm_up() -> bool:
-    try:
-        return httpx.get(f"{LMSTUDIO_URL}/models", timeout=2.0).status_code == 200
-    except Exception:
-        return False
+    return llm_up(LMSTUDIO_URL)
 
 
 # ── Answer.to_markdown ────────────────────────────────────────────────────────
@@ -400,7 +397,8 @@ async def test_llm_synthesizer_live():
 
 def test_default_synthesizer_uses_pythia_llm_model_env():
     # llm.py reads the variable at import, so import in a fresh interpreter.
-    env = {**os.environ, "PYTHIA_LLM_MODEL": "vendor/some-other-model"}
+    src = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src")
+    env = {**os.environ, "PYTHIA_LLM_MODEL": "vendor/some-other-model", "PYTHONPATH": src}
     code = "from pythia.synthesize import LLMSynthesizer; print(LLMSynthesizer()._client.model)"
     out = subprocess.run(
         [sys.executable, "-c", code], env=env, capture_output=True, text=True, check=True

@@ -26,13 +26,12 @@ import json
 import os
 import sys
 
-import jcs
-from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric import ed25519
+from pythia._jcs import canonicalize
 
 # Import the demo dataset definitions the same way sibling lib modules do.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import datasets  # noqa: E402
+import ed25519_openssl as ed25519  # noqa: E402
 
 # ── proof signing helpers (copied from tests/test_ask_credential.py) ────────────
 
@@ -53,14 +52,12 @@ def _b64url(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
 
 
-def _did_key(public_key: ed25519.Ed25519PublicKey) -> str:
-    raw = public_key.public_bytes(
-        serialization.Encoding.Raw, serialization.PublicFormat.Raw
-    )
+def _did_key(public_key: ed25519.PublicKey) -> str:
+    raw = public_key.raw
     return "did:key:z" + _b58btc_encode(b"\xed\x01" + raw)
 
 
-def _sign_vc(vc: dict, key: ed25519.Ed25519PrivateKey) -> dict:
+def _sign_vc(vc: dict, key: ed25519.PrivateKey) -> dict:
     """Attach a detached-JWS JsonWebSignature2020 proof, matching the verifier."""
     did = _did_key(key.public_key())
     payload = {k: v for k, v in vc.items() if k != "proof"}
@@ -68,7 +65,7 @@ def _sign_vc(vc: dict, key: ed25519.Ed25519PrivateKey) -> dict:
     header_b64 = _b64url(
         json.dumps({"alg": "EdDSA", "b64": False, "crit": ["b64"]}).encode()
     )
-    signing_input = header_b64.encode("ascii") + b"." + jcs.canonicalize(payload)
+    signing_input = header_b64.encode("ascii") + b"." + canonicalize(payload)
     signature = key.sign(signing_input)
     signed = dict(payload)
     signed["proof"] = {
@@ -90,8 +87,8 @@ _ROGUE_SEED = b"pythia-demo-rogue-issuer-key-x!!"  # 32 bytes
 
 assert len(_CA_SEED) == 32 and len(_ROGUE_SEED) == 32
 
-_CA_KEY = ed25519.Ed25519PrivateKey.from_private_bytes(_CA_SEED)
-_ROGUE_KEY = ed25519.Ed25519PrivateKey.from_private_bytes(_ROGUE_SEED)
+_CA_KEY = ed25519.PrivateKey.from_private_bytes(_CA_SEED)
+_ROGUE_KEY = ed25519.PrivateKey.from_private_bytes(_ROGUE_SEED)
 
 # Providers whose VCs are signed by the rogue (untrusted) issuer.
 _UNTRUSTED_PROVIDERS = frozenset({"donautech"})

@@ -67,6 +67,10 @@ class ConnectorError(PythiaError):
         self.body = body
 
 
+class EmbeddingError(PythiaError):
+    """Raised when the embeddings endpoint is not configured or does not answer."""
+
+
 class TrustError(PythiaError):
     """Raised when a provider's ODRL offer fails SHACL validation."""
 

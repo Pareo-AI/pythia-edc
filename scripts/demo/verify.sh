@@ -17,7 +17,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 cd "$PROJECT_ROOT"
 
-EXTRAS=(--extra dev --extra ask --extra trust --extra mcp)
+# pytest is the one test tool; it is fetched on the fly and is not a project dependency.
+EXTRAS=(--with pytest)
 LMSTUDIO_URL="${LMSTUDIO_URL:-http://localhost:1234/v1}"
 
 log()  { echo "[verify] $*"; }

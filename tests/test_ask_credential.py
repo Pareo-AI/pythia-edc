@@ -15,11 +15,10 @@ import json
 from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock
 
-import jcs
+import ed25519_openssl as ed25519
 import pytest
-from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric import ed25519
 
+from pythia._jcs import canonicalize
 from pythia.ask import AskController
 from pythia.credential_source import StaticCredentialSource
 from pythia.models import Catalog, CatalogAsset
@@ -44,21 +43,19 @@ def _b64url(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
 
 
-def _did_key(public_key: ed25519.Ed25519PublicKey) -> str:
-    raw = public_key.public_bytes(
-        serialization.Encoding.Raw, serialization.PublicFormat.Raw
-    )
+def _did_key(public_key: ed25519.PublicKey) -> str:
+    raw = public_key.raw
     return "did:key:z" + _b58btc_encode(b"\xed\x01" + raw)
 
 
-def _sign_vc(vc: dict, key: ed25519.Ed25519PrivateKey | None = None) -> dict:
+def _sign_vc(vc: dict, key: ed25519.PrivateKey | None = None) -> dict:
     """Attach a detached-JWS JsonWebSignature2020 proof, matching the verifier."""
-    key = key or ed25519.Ed25519PrivateKey.generate()
+    key = key or ed25519.PrivateKey.generate()
     did = _did_key(key.public_key())
     payload = {k: v for k, v in vc.items() if k != "proof"}
     payload["issuer"] = did  # set issuer BEFORE signing so the proof covers it
     header_b64 = _b64url(json.dumps({"alg": "EdDSA", "b64": False, "crit": ["b64"]}).encode())
-    signing_input = header_b64.encode("ascii") + b"." + jcs.canonicalize(payload)
+    signing_input = header_b64.encode("ascii") + b"." + canonicalize(payload)
     signature = key.sign(signing_input)
     signed = dict(payload)
     signed["proof"] = {
@@ -75,7 +72,7 @@ def _sign_vc(vc: dict, key: ed25519.Ed25519PrivateKey | None = None) -> dict:
 
 
 def _good_vc(
-    key: ed25519.Ed25519PrivateKey | None = None, *, expiration: str | None = None
+    key: ed25519.PrivateKey | None = None, *, expiration: str | None = None
 ) -> dict:
     return _sign_vc(
         {

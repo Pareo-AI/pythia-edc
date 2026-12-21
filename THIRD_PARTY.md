@@ -5,21 +5,10 @@ file records what came from elsewhere and what that requires.
 
 ## Dependencies
 
-Resolved by the installer, never vendored. The wheel contains only this package,
-so it carries no third-party notice obligation.
-
-| Package | Extra | License |
-| --- | --- | --- |
-| httpx | core | BSD-3-Clause |
-| pydantic | core | MIT |
-| anyio | core | MIT |
-| mcp | `mcp` | MIT |
-| sentence-transformers | `ask` | Apache-2.0 |
-| pyshacl | `trust` | Apache-2.0 |
-| rdflib | `trust` | BSD-3-Clause |
-| cryptography | `trust` | Apache-2.0 or BSD-3-Clause |
-| jcs | `trust` | MIT |
-| rich | `cli` | MIT |
+None. The package imports only the Python standard library and calls the `openssl`
+command line for Ed25519 verification (a system tool, not a package). The tests and
+demo sign with the same `openssl`. `pytest`, `ruff` and `mypy` are run through `uv`
+on demand and are not project dependencies.
 
 ## Vocabularies and protocol identifiers
 

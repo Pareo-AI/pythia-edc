@@ -13,9 +13,5 @@ PROJECT_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 
 cd "$PROJECT_ROOT"
 
-EDC_LIVE=1 uv run \
-    --extra dev \
-    --extra ask \
-    --extra trust \
-    --extra mcp \
+EDC_LIVE=1 uv run --with pytest \
     python -m pytest tests/test_demo_smoke.py -v "$@"

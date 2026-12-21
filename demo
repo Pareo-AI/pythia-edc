@@ -28,9 +28,9 @@ case "$cmd" in
     down)    exec bash "$DEMO_DIR/down.sh"   "$@" ;;
     verify)  exec bash "$DEMO_DIR/verify.sh" "$@" ;;
     smoke)   exec bash "$DEMO_DIR/smoke.sh"  "$@" ;;
-    ask)     exec uv run --extra ask --extra trust --extra cli python "$DEMO_DIR/ask.py" "$@" ;;
-    repl)    exec uv run --extra ask --extra trust --extra cli python "$DEMO_DIR/ask.py" --repl "$@" ;;
-    offline) exec uv run --extra synth --extra explain python "$DEMO_DIR/offline.py" "$@" ;;
+    ask)     exec uv run python "$DEMO_DIR/ask.py" "$@" ;;
+    repl)    exec uv run python "$DEMO_DIR/ask.py" --repl "$@" ;;
+    offline) exec uv run python "$DEMO_DIR/offline.py" "$@" ;;
     help|-h|--help|"")
         cat <<'EOF'
 Pythia demo — usage: ./demo <command>

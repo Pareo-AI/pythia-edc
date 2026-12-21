@@ -1,4 +1,4 @@
-"""Connection and TLS configuration for outbound httpx clients."""
+"""Connection and TLS configuration for outbound HTTP clients."""
 
 from __future__ import annotations
 
@@ -36,27 +36,21 @@ class TLSConfig:
     client_cert: str | None = None
     client_key: str | None = None
 
-    def httpx_kwargs(self) -> dict:
-        """Kwargs to splat into httpx.AsyncClient(...) / httpx.Client(...).
+    def ssl_context(self) -> ssl.SSLContext:
+        """The ``ssl.SSLContext`` every outbound HTTPS call uses.
 
-        With no CA bundle or client cert, pass a plain bool ``verify``. When a CA
-        bundle and/or client cert (mTLS) is configured, build an explicit
-        ``ssl.SSLContext``: httpx's ``verify=<path>`` and ``cert=<tuple>`` forms
-        are deprecated and, used together, fail to present the client cert for
-        mTLS — so we construct the context ourselves.
+        Verification on (default): system trust, or ``ca_bundle`` when set. Off: no
+        certificate or hostname check. A client cert (mTLS) is loaded in both cases.
         """
-        if not self.ca_bundle and not self.client_cert:
-            return {"verify": self.verify}
-
         if self.verify:
-            ctx = ssl.create_default_context(cafile=self.ca_bundle)  # cafile=None → system trust
+            ctx = ssl.create_default_context(cafile=self.ca_bundle)  # cafile=None -> system trust
         else:
             ctx = ssl.create_default_context()
             ctx.check_hostname = False
             ctx.verify_mode = ssl.CERT_NONE
         if self.client_cert:
             ctx.load_cert_chain(certfile=self.client_cert, keyfile=self.client_key)
-        return {"verify": ctx}
+        return ctx
 
     @classmethod
     def from_env(cls, prefix: str = "PYTHIA_") -> TLSConfig:
