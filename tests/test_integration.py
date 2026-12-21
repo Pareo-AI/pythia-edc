@@ -301,6 +301,10 @@ async def test_ask_natural_language():
 
 
 @pytest.mark.asyncio
+@pytest.mark.skipif(
+    not os.environ.get("PYTHIA_EMBED_BASE_URL"),
+    reason="a paraphrase needs a real embedding model: set PYTHIA_EMBED_BASE_URL",
+)
 async def test_ask_paraphrase():
     """ds.ask() with paraphrase of CO2 query still retrieves data."""
     from pythia import DataSpace

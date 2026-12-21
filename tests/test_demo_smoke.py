@@ -3,7 +3,7 @@ Demo smoke tests — assert every live demo beat end-to-end.
 
 Requires a running demo stack (`./demo up`) AND EDC_LIVE=1.
 
-    EDC_LIVE=1 uv run --extra dev --extra ask --extra trust python -m pytest \
+    EDC_LIVE=1 uv run --with pytest python -m pytest \
         tests/test_demo_smoke.py -v
 
 Beats covered:
@@ -100,30 +100,54 @@ def test_beat3_trust_rejects_bad_offer():
 
 # ── Beats 4 & 5: MCP tool surface ────────────────────────────────────────────
 #
-# Approach: create_server() registers a "tools/call" handler on the lowlevel
-# Server.  We retrieve it with get_request_handler() and call it directly with
-# CallToolRequestParams, bypassing the stdio transport.  This exercises the
-# identical code path the MCP server runs when an AI client invokes a tool,
-# without requiring a running MCP process or stdio wiring.  The handler ignores
-# its ServerRequestContext, so None stands in for it here.
+# Approach: start the real server (`python -m pythia.mcp`) as a child process and speak
+# newline-delimited JSON-RPC to it over stdio, the way an AI client does: initialize,
+# then tools/call. Standard library only.
 
 async def _mcp_call(tool_name: str, arguments: dict) -> str:
-    """Invoke an MCP tool via the registered handler; return concatenated text."""
-    import mcp.types
+    """Invoke an MCP tool through a stdio server process; return the text content."""
+    import asyncio
+    import json
+    import os
+    import sys
 
-    from pythia.mcp import create_server
-
-    server = create_server(
-        management_url=CONSUMER_MANAGEMENT,
-        api_key=API_KEY,
-        providers=_PROVIDERS,
+    src = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src")
+    env = {
+        **os.environ,
+        "PYTHONPATH": src,
+        "PYTHIA_MANAGEMENT_URL": CONSUMER_MANAGEMENT,
+        "PYTHIA_API_KEY": API_KEY,
+        "PYTHIA_PROVIDERS": json.dumps(_PROVIDERS),
+    }
+    proc = await asyncio.create_subprocess_exec(
+        sys.executable, "-m", "pythia.mcp", env=env,
+        stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.DEVNULL,
     )
-    entry = server.get_request_handler("tools/call")
-    assert entry is not None, "server did not register a tools/call handler"
-    params = mcp.types.CallToolRequestParams(name=tool_name, arguments=arguments)
-    result = await entry.handler(None, params)
-    # result is a CallToolResult(content=[TextContent, ...])
-    return "\n".join(item.text for item in result.content)
+
+    async def rpc(msg_id: int, method: str, params: dict) -> dict:
+        message = {"jsonrpc": "2.0", "id": msg_id, "method": method, "params": params}
+        proc.stdin.write(json.dumps(message).encode() + b"\n")
+        await proc.stdin.drain()
+        while True:
+            line = await asyncio.wait_for(proc.stdout.readline(), timeout=180)
+            assert line, "MCP server closed stdout"
+            reply = json.loads(line)
+            if reply.get("id") == msg_id:
+                return reply
+
+    try:
+        init = await rpc(1, "initialize", {
+            "protocolVersion": "2025-06-18", "capabilities": {},
+            "clientInfo": {"name": "pythia-smoke", "version": "1"},
+        })
+        assert "result" in init, init
+        reply = await rpc(2, "tools/call", {"name": tool_name, "arguments": arguments})
+        assert "result" in reply, reply
+        return "\n".join(item["text"] for item in reply["result"]["content"])
+    finally:
+        proc.stdin.close()
+        await proc.wait()
 
 
 @pytest.mark.asyncio
